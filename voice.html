@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Miracle AI · Voice recorder</title>
+<!--
+  Miracle AIS — voice recorder for the Miracle AI assistant (host on GitHub Pages).
+  Google Apps Script pages are not allowed to use the microphone, so Miracle AI opens this page in a small window.
+  It records your voice and hands the recording straight back to Miracle AI with a one-time code.
+  No key or password is stored here; nothing is saved on this page.
+-->
+<style>
+  *{box-sizing:border-box}html,body{margin:0;height:100%}
+  body{background:#0E0E10;color:#EDEDED;font:15px Arial,Helvetica,sans-serif;display:flex;align-items:center;justify-content:center;padding:20px}
+  .box{width:100%;max-width:380px;text-align:center}
+  .brand{display:flex;align-items:center;justify-content:center;gap:9px;font-weight:700;font-size:18px;color:#fff}.brand span{font-size:22px}
+  .sub{color:#9EA3AA;font-size:13px;margin:4px 0 26px}
+  #mic{width:112px;height:112px;border-radius:50%;border:3px solid #C8202C;background:#3A1418;color:#fff;font-size:44px;cursor:pointer;display:grid;place-items:center;margin:0 auto}
+  #mic.live{background:#C8202C;animation:p 1.3s infinite}@keyframes p{0%,100%{box-shadow:0 0 0 0 #C8202C99}50%{box-shadow:0 0 0 18px #C8202C00}}
+  #wave{display:flex;gap:4px;justify-content:center;align-items:center;height:40px;margin:16px 0 6px}#wave i{width:4px;height:5px;background:#2BD46A;border-radius:2px;transition:height .08s}
+  #st{font-weight:700;min-height:22px;color:#2BD46A}#st.err{color:#FFB4A8}
+  .hint{color:#868B92;font-size:12.5px;margin-top:10px;line-height:1.5}
+  button.b{border:0;border-radius:10px;padding:11px 18px;font:700 14px Arial;cursor:pointer;margin:14px 6px 0;background:#C8202C;color:#fff}button.b.gh{background:#2A2A2F;color:#ddd}button.b[hidden]{display:none}
+  @media(prefers-reduced-motion:reduce){#mic.live{animation:none}}
+</style>
+</head>
+<body>
+<div class="box">
+  <div class="brand"><span>✦</span>Miracle AI</div>
+  <div class="sub">Voice note · English, Bahasa Melayu or 中文</div>
+  <button id="mic" type="button" aria-label="Start or stop recording">🎙</button>
+  <div id="wave"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></div>
+  <div id="st">Starting the microphone…</div>
+  <div><button class="b" id="stop" type="button" hidden>■ Stop &amp; send</button><button class="b gh" id="again" type="button" hidden>↺ Record again</button></div>
+  <div class="hint" id="hint">Speak, then press Stop — it stops by itself after a short pause. Allow the microphone the first time; your browser remembers it after that.</div>
+</div>
+<script>
+(function () {
+  var q = {}; location.hash.slice(1).split('&').forEach(function (kv) { var i = kv.indexOf('='); if (i > 0) q[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+  var CODE = /^[a-f0-9]{64}$/.test(q.c || '') ? q.c : '', EXEC = /^https:\/\/script\.google(usercontent)?\.com\//.test(q.e || '') ? q.e : '';
+  history.replaceState(null, '', location.pathname);          // remove the one-time code from the address bar
+  var $ = function (id) { return document.getElementById(id); }, rec = null, sent = false;
+  function st(t, bad) { $('st').textContent = t; $('st').className = bad ? 'err' : ''; }
+  if (!CODE) { st('Open this window from Miracle AI (🎙 button).', true); $('mic').disabled = true; return; }
+  function wave(l) { Array.prototype.forEach.call(document.querySelectorAll('#wave i'), function (i, k) { i.style.height = Math.max(5, Math.min(38, l * (0.6 + Math.abs(Math.sin(Date.now() / 140 + k)) * 0.8) * 120)) + 'px'; }); }
+  function start() {
+    if (rec) return;
+    sent = false; $('again').hidden = true;
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) { st('This browser cannot record audio. Use Chrome, Edge or Safari.', true); return; }
+    navigator.mediaDevices.getUserMedia({ audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true } }).then(function (stream) {
+      var AC = window.AudioContext || window.webkitAudioContext, ctx = new AC(), src = ctx.createMediaStreamSource(stream), proc = ctx.createScriptProcessor(4096, 1, 1);
+      var chunks = [], t0 = Date.now(), spoke = 0, quietSince = 0;
+      proc.onaudioprocess = function (e) {
+        var d = e.inputBuffer.getChannelData(0), m = 0; chunks.push(new Float32Array(d));
+        for (var i = 0; i < d.length; i += 32) m = Math.max(m, Math.abs(d[i]));
+        wave(m);
+        var now = Date.now(), s = Math.round((now - t0) / 1000);
+        if (m > 0.06) { spoke = spoke || now; quietSince = 0; } else if (spoke && !quietSince) quietSince = now;
+        st('● Recording… 0:' + (s < 10 ? '0' : '') + s);
+        if (s >= 60 || (spoke && quietSince && now - quietSince > 1800 && now - spoke > 1200)) stop();
+      };
+      src.connect(proc); proc.connect(ctx.destination);
+      rec = { stream: stream, ctx: ctx, proc: proc, src: src, chunks: chunks, rate: ctx.sampleRate };
+      $('mic').classList.add('live'); $('stop').hidden = false;
+    }).catch(function (e) {
+      st(/NotAllowed|Permission/i.test(String(e && e.name || e)) ? 'Microphone permission was refused. Click the 🔒 / 🎙 icon in the address bar, allow the microphone, then tap 🎙.' : 'Could not start the microphone: ' + (e && e.message || e), true);
+    });
+  }
+  function stop() {
+    if (!rec) return;
+    var r = rec; rec = null;
+    try { r.proc.disconnect(); r.src.disconnect(); r.stream.getTracks().forEach(function (t) { t.stop(); }); r.ctx.close(); } catch (e) { }
+    $('mic').classList.remove('live'); $('stop').hidden = true; wave(0);
+    var wav = toWav(r.chunks, r.rate, 16000);
+    if (wav.byteLength < 8000) { st('That was too short — tap 🎙 and speak.', true); $('again').hidden = false; return; }
+    send(b64(wav));
+  }
+  function send(data) {
+    st('Sending to Miracle AI…');
+    var acked = false;
+    window.addEventListener('message', function (e) { if (e.data && e.data.type === 'mai-voice-ack' && e.data.code === CODE) acked = true; });
+    try { if (window.opener) window.opener.postMessage({ type: 'mai-voice', code: CODE, mime: 'audio/wav', data: data }, '*'); } catch (e) { }
+    setTimeout(function () {
+      if (acked) return done();
+      if (!EXEC) { st('Could not reach Miracle AI. Close this window and use “Upload a voice note”.', true); return; }
+      var body = new URLSearchParams({ maiVoice: '1', code: CODE, mime: 'audio/wav', data: data });
+      fetch(EXEC, { method: 'POST', mode: 'no-cors', body: body }).then(done, function () { st('Could not send. Check your internet and tap Record again.', true); $('again').hidden = false; });
+    }, 1500);
+  }
+  function done() { sent = true; st('✓ Sent — back to Miracle AI to check the text'); $('hint').textContent = 'This window closes by itself.'; setTimeout(function () { window.close(); }, 900); }
+  function toWav(chunks, rate, target) {
+    var len = chunks.reduce(function (t, c) { return t + c.length; }, 0), all = new Float32Array(len), o = 0;
+    chunks.forEach(function (c) { all.set(c, o); o += c.length; });
+    var ratio = rate / target, n = Math.floor(len / ratio), pcm = new Int16Array(n);
+    for (var i = 0; i < n; i++) { var s = Math.max(-1, Math.min(1, all[Math.floor(i * ratio)])); pcm[i] = s < 0 ? s * 0x8000 : s * 0x7FFF; }
+    var buf = new ArrayBuffer(44 + pcm.length * 2), v = new DataView(buf), w = function (p, s) { for (var i = 0; i < s.length; i++) v.setUint8(p + i, s.charCodeAt(i)); };
+    w(0, 'RIFF'); v.setUint32(4, 36 + pcm.length * 2, true); w(8, 'WAVE'); w(12, 'fmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+    v.setUint32(24, target, true); v.setUint32(28, target * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, pcm.length * 2, true);
+    new Int16Array(buf, 44).set(pcm); return buf;
+  }
+  function b64(buf) { var b = new Uint8Array(buf), s = '', step = 0x8000; for (var i = 0; i < b.length; i += step) s += String.fromCharCode.apply(null, b.subarray(i, i + step)); return btoa(s); }
+  $('mic').onclick = function () { if (rec) stop(); else start(); };
+  $('stop').onclick = stop;
+  $('again').onclick = start;
+  start();
+})();
+</script>
+</body>
+</html>
